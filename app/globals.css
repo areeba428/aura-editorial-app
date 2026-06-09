@@ -1,0 +1,161 @@
+﻿@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Hanken+Grotesk:wght@300;400;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background-color: #fcf9f8;
+  color: #1c1b1b;
+  font-family: 'Hanken Grotesk', sans-serif;
+  min-height: 100vh;
+}
+
+/* Glass panel — core Aura design element */
+.glass-panel {
+  background: rgba(252, 249, 248, 0.75);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(135, 114, 112, 0.12);
+}
+
+.glass-dark {
+  background: rgba(55, 0, 3, 0.6);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Primary button — Burgundy gradient */
+.btn-primary {
+  background: linear-gradient(135deg, #370003 0%, #541212 100%);
+  color: #fff;
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s ease;
+}
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 20px -5px rgba(55, 0, 3, 0.3);
+}
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Secondary button — outlined */
+.btn-secondary {
+  background: transparent;
+  color: #370003;
+  border: 1px solid #370003;
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-secondary:hover { background: #370003; color: #fff; }
+
+/* Upload zone */
+.upload-zone {
+  border: 1.5px dashed #dac1be;
+  transition: border-color 0.2s, background 0.2s;
+  cursor: pointer;
+}
+.upload-zone:hover, .upload-zone.filled {
+  border-color: #370003;
+  background: rgba(55, 0, 3, 0.02);
+}
+
+/* Input */
+.aura-input {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #dac1be;
+  color: #1c1b1b;
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 14px;
+  outline: none;
+  padding: 8px 0;
+  width: 100%;
+  transition: border-color 0.2s;
+}
+.aura-input:focus { border-color: #370003; }
+.aura-input::placeholder { color: #877270; }
+
+/* Chip */
+.chip {
+  background: #e1dfdc;
+  color: #636360;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 4px 14px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: 'Hanken Grotesk', sans-serif;
+}
+.chip.active, .chip:hover { background: #370003; color: #fff; }
+
+/* Double shadow for floating elements */
+.aura-shadow {
+  box-shadow:
+    0 2px 4px -1px rgba(55, 0, 3, 0.06),
+    0 20px 40px -8px rgba(55, 0, 3, 0.05);
+}
+
+/* Chat bubbles */
+.bubble-user {
+  background: #370003;
+  color: #fff;
+  border-radius: 18px 18px 4px 18px;
+  align-self: flex-end;
+  max-width: 80%;
+}
+.bubble-agent {
+  background: rgba(252, 249, 248, 0.9);
+  border: 1px solid rgba(135, 114, 112, 0.15);
+  border-radius: 18px 18px 18px 4px;
+  align-self: flex-start;
+  max-width: 85%;
+}
+
+/* Thin progress line */
+.progress-line {
+  height: 1px;
+  background: linear-gradient(90deg, #370003, #984541, #ad8d54);
+  animation: progressSlide 1.8s ease-in-out infinite;
+}
+@keyframes progressSlide {
+  0% { transform: scaleX(0); transform-origin: left; }
+  50% { transform: scaleX(1); transform-origin: left; }
+  100% { transform: scaleX(0); transform-origin: right; }
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-up { animation: fadeUp 0.35s ease forwards; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 3px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #dac1be; border-radius: 3px; }
+
+/* Nav tab underline */
+.nav-tab { position: relative; color: #554241; font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; padding-bottom: 4px; transition: color 0.2s; }
+.nav-tab::after { content: ''; position: absolute; bottom: 0; left: 0; width: 0; height: 1px; background: #370003; transition: width 0.25s; }
+.nav-tab:hover, .nav-tab.active { color: #370003; }
+.nav-tab.active::after, .nav-tab:hover::after { width: 100%; }
