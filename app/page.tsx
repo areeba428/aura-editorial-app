@@ -1,55 +1,101 @@
-﻿'use client'
+'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-type Tab = 'tryon' | 'generate'
-type Message = {
-  id: string
-  role: 'user' | 'agent'
-  text: string
-  lookTitle?: string
-  recommendations?: string[]
-  tryOnImage?: string
-  personThumb?: string
-  garmentThumb?: string
-  loading?: boolean
-  loadingText?: string
-}
+type Tab = 'home' | 'tryon'
+
+const HOW_IT_WORKS = [
+  {
+    title: 'Upload your portrait',
+    desc: 'Use a clear, front-facing photo with visible body shape and good lighting.',
+  },
+  {
+    title: 'Add the garment image',
+    desc: 'Use a standalone product photo of the dress or outfit for best matching.',
+  },
+  {
+    title: 'Generate your look',
+    desc: 'Click once and Aura composes a wearable try-on preview with your selected style.',
+  },
+]
+
+const FAQS = [
+  {
+    q: 'Do I need to type a prompt for try-on?',
+    a: 'No. For virtual try-on you only need two images: your portrait and the garment photo.',
+  },
+  {
+    q: 'Why can generation take time?',
+    a: 'The free public try-on model can be busy. If overloaded, retry after a short wait.',
+  },
+  {
+    q: 'What photos work best?',
+    a: 'Use full or half-body portrait images and clean garment product photos with less background clutter.',
+  },
+]
+
+const SAMPLE_GALLERY = [
+  { src: '/samples/person-before.png', title: 'Before (Person Image)' },
+  { src: '/samples/person-after.png', title: 'After (Try-On Output)' },
+  { src: '/samples/garment-sample.png', title: 'Garment Reference' },
+]
 
 export default function Home() {
-  const [tab, setTab] = useState<Tab>('tryon')
-  const [messages, setMessages] = useState<Message[]>([{
-    id: '0', role: 'agent',
-    text: 'Welcome to the Studio. Upload your portrait and a garment, then describe what you\'d like — I\'ll compose the look and offer editorial styling guidance.',
-    lookTitle: 'The Aura Experience',
-    recommendations: [
-      'Say "dress me in this" to trigger a full virtual try-on',
-      'Ask "how should I style this?" for editorial recommendations',
-      'Try "generate an outfit for a winter gala" for FLUX image creation',
-    ],
-  }])
-  const [prompt, setPrompt] = useState('')
+  const [tab, setTab] = useState<Tab>('home')
   const [personFile, setPersonFile] = useState<File | null>(null)
   const [garmentFile, setGarmentFile] = useState<File | null>(null)
   const [personPreview, setPersonPreview] = useState<string | null>(null)
   const [garmentPreview, setGarmentPreview] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-  const [fluxPrompt, setFluxPrompt] = useState('')
-  const [fluxResult, setFluxResult] = useState<string | null>(null)
-  const [fluxLoading, setFluxLoading] = useState(false)
-  const [fluxError, setFluxError] = useState('')
+
+  const [activeStep, setActiveStep] = useState(0)
+  const [openFaq, setOpenFaq] = useState<number | null>(0)
+
+  const [tryOnLoading, setTryOnLoading] = useState(false)
+  const [tryOnError, setTryOnError] = useState('')
+  const [tryOnImage, setTryOnImage] = useState<string | null>(null)
+  const [tryOnNote, setTryOnNote] = useState('')
+
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
+  const [signedIn, setSignedIn] = useState(false)
+  const [accountEmail, setAccountEmail] = useState('')
 
   const personRef = useRef<HTMLInputElement>(null)
   const garmentRef = useRef<HTMLInputElement>(null)
-  const chatRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  useEffect(() => { chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }) }, [messages])
+  const canTryOn = useMemo(() => Boolean(personFile && garmentFile), [personFile, garmentFile])
+
+  const syncAuthState = () => {
+    const isSignedIn = localStorage.getItem('auraSignedIn') === 'true'
+    const storedEmail = localStorage.getItem('auraUserEmail') || ''
+    setSignedIn(isSignedIn)
+    setAccountEmail(storedEmail)
+  }
+
+  useEffect(() => {
+    syncAuthState()
+    const onFocus = () => syncAuthState()
+    const onStorage = () => syncAuthState()
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
 
   const handleUpload = (file: File, type: 'person' | 'garment') => {
     const url = URL.createObjectURL(file)
-    if (type === 'person') { setPersonFile(file); setPersonPreview(url) }
-    else { setGarmentFile(file); setGarmentPreview(url) }
+    if (type === 'person') {
+      setPersonFile(file)
+      setPersonPreview(url)
+    } else {
+      setGarmentFile(file)
+      setGarmentPreview(url)
+    }
   }
 
   const handleDrop = (e: React.DragEvent, type: 'person' | 'garment') => {
@@ -58,450 +104,470 @@ export default function Home() {
     if (file?.type.startsWith('image/')) handleUpload(file, type)
   }
 
-  const sendMessage = async () => {
-    const userPrompt = prompt.trim() || 'Try this on me'
-    if (!userPrompt && !personFile && !garmentFile) return
-    setPrompt('')
-
-    const userMsg: Message = {
-      id: Date.now().toString(), role: 'user', text: userPrompt,
-      personThumb: personPreview || undefined,
-      garmentThumb: garmentPreview || undefined,
+  const runTryOn = async () => {
+    if (!personFile || !garmentFile) return
+    const signedIn = localStorage.getItem('auraSignedIn') === 'true'
+    const tryOnCount = Number(localStorage.getItem('auraTryOnCount') || '0')
+    if (signedIn && tryOnCount >= 2) {
+      window.location.href = '/subscription'
+      return
     }
-    const loadingId = (Date.now() + 1).toString()
-    const loadingMsg: Message = { id: loadingId, role: 'agent', text: '', loading: true, loadingText: 'Composing your look...' }
-    setMessages(prev => [...prev, userMsg, loadingMsg])
-    setIsLoading(true)
+    setTryOnLoading(true)
+    setTryOnError('')
+    setTryOnImage(null)
+    setTryOnNote('')
 
     try {
-      const agentRes = await fetch('/api/agent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: userPrompt, hasPersonImage: !!personFile, hasGarmentImage: !!garmentFile }),
-      })
-      const agentData = await agentRes.json()
-      let tryOnImage: string | undefined
-      let finalMsg = agentData.message || 'How can I assist with your look today?'
-      let recs = agentData.recommendations || []
-      let lookTitle = agentData.lookTitle || 'The Curated Edit'
+      const form = new FormData()
+      form.append('person', personFile)
+      form.append('garment', garmentFile)
 
-      if (agentData.shouldTryOn && personFile && garmentFile) {
-        setMessages(prev => prev.map(m => m.id === loadingId ? { ...m, loadingText: 'Generating your virtual fit...' } : m))
-        const form = new FormData()
-        form.append('person', personFile)
-        form.append('garment', garmentFile)
-        const tryRes = await fetch('/api/tryon', { method: 'POST', body: form })
-        const tryData = await tryRes.json()
-        if (tryData.imageUrl) {
-          tryOnImage = tryData.imageUrl
-          const commentRes = await fetch('/api/agent', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt: userPrompt, hasPersonImage: true, hasGarmentImage: true, tryOnResult: true }),
-          })
-          const commentData = await commentRes.json()
-          finalMsg = commentData.message || finalMsg
-          recs = commentData.recommendations || recs
-          lookTitle = commentData.lookTitle || lookTitle
-        } else {
-          finalMsg = `The try-on model is loading (${tryData.error || 'please retry in 30 seconds'}). Here are styling notes in the meantime:`
-        }
+      const res = await fetch('/api/tryon', { method: 'POST', body: form })
+      const data = await res.json()
+
+      if (!res.ok || !data.imageUrl) {
+        throw new Error(data.error || 'Try-on failed')
       }
 
-      setMessages(prev => prev.map(m =>
-        m.id === loadingId ? { ...m, text: finalMsg, lookTitle, recommendations: recs, tryOnImage, loading: false } : m
-      ))
-    } catch {
-      setMessages(prev => prev.map(m => m.id === loadingId ? { ...m, text: 'A moment of interruption — please try again.', loading: false } : m))
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleFluxGenerate = async () => {
-    if (!fluxPrompt.trim()) return
-    setFluxLoading(true); setFluxError(''); setFluxResult(null)
-    try {
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: fluxPrompt }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Generation failed')
-      setFluxResult(data.imageUrl)
+      setTryOnImage(data.imageUrl)
+      if (typeof data.responseMsg === 'string' && data.responseMsg.trim()) {
+        setTryOnNote(data.responseMsg)
+      }
+      if (signedIn) {
+        localStorage.setItem('auraTryOnCount', String(tryOnCount + 1))
+      }
+      setTab('tryon')
     } catch (e: unknown) {
-      setFluxError(e instanceof Error ? e.message : 'Something went wrong')
+      setTryOnError(e instanceof Error ? e.message : 'Something went wrong')
     } finally {
-      setFluxLoading(false)
+      setTryOnLoading(false)
     }
   }
 
   const download = (url: string, name: string) => {
-    const a = document.createElement('a'); a.href = url; a.download = name; a.click()
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+  }
+
+  const openAuth = (mode: 'signin' | 'signup') => {
+    setAuthMode(mode)
+    setAuthNotice('')
+    setAuthOpen(true)
+  }
+
+  const handleAuthSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!authEmail.trim() || !authPassword.trim()) {
+      setAuthNotice('Please enter both email and password.')
+      return
+    }
+    const normalizedEmail = authEmail.trim()
+    localStorage.setItem('auraSignedIn', 'true')
+    localStorage.setItem('auraUserEmail', normalizedEmail)
+    if (!localStorage.getItem('auraTryOnCount')) {
+      localStorage.setItem('auraTryOnCount', '0')
+    }
+    setSignedIn(true)
+    setAccountEmail(normalizedEmail)
+    setAuthNotice(authMode === 'signin' ? 'Signed in successfully.' : 'Account created and signed in.')
+    setTimeout(() => {
+      setAuthOpen(false)
+      setAuthPassword('')
+    }, 700)
+  }
+
+  const handleSignOut = () => {
+    localStorage.removeItem('auraSignedIn')
+    localStorage.removeItem('auraUserEmail')
+    localStorage.removeItem('auraTryOnCount')
+    setSignedIn(false)
+    setAccountEmail('')
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#fcf9f8', display: 'flex', flexDirection: 'column' }}>
-
-      {/* HEADER */}
-      <header style={{
-        position: 'sticky', top: 0, zIndex: 50,
-        background: 'rgba(252,249,248,0.85)', backdropFilter: 'blur(20px)',
-        borderBottom: '1px solid rgba(218,193,190,0.4)',
-        padding: '0 clamp(20px, 4vw, 64px)',
-      }}>
-        <nav style={{ maxWidth: 1440, margin: '0 auto', height: 72, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontFamily: '"Playfair Display", serif', fontSize: 26, fontWeight: 700, color: '#370003', fontStyle: 'italic', letterSpacing: '-0.01em' }}>
+    <div style={{ minHeight: '100vh', background: '#06070d', display: 'flex', flexDirection: 'column' }}>
+      <header
+        className="glass-panel"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 30,
+          borderBottom: '1px solid rgba(194, 78, 255, 0.22)',
+          padding: '0 clamp(20px, 4vw, 64px)',
+          background: 'rgba(7, 8, 14, 0.92)',
+        }}
+      >
+        <nav style={{ maxWidth: 1320, margin: '0 auto', height: 72, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+          <span style={{ fontFamily: '"Playfair Display", serif', fontSize: 28, fontWeight: 700, color: '#e9edf8', fontStyle: 'italic' }}>
             Aura Editorial
           </span>
-          <div style={{ display: 'flex', gap: 32 }}>
-            {['Try-On Studio', 'FLUX Generate', 'Discover'].map((item, i) => (
-              <span key={i} className="nav-tab" style={{ display: i === 2 ? 'none' : undefined }}
-                onClick={() => { if (i === 0) setTab('tryon'); if (i === 1) setTab('generate') }}>
-                {item}
+
+          <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
+            {[
+              { id: 'home', label: 'Create' },
+              { id: 'tryon', label: 'Free Playground' },
+            ].map((item) => (
+              <span
+                key={item.id}
+                className={`nav-tab ${tab === item.id ? 'active' : ''}`}
+                onClick={() => setTab(item.id as Tab)}
+                style={{ color: '#c8d2e8' }}
+              >
+                {item.label}
               </span>
             ))}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#554241' }}>
-              AI Stylist
-            </span>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#984541' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {signedIn ? (
+              <>
+                <span
+                  style={{
+                    borderRadius: 999,
+                    padding: '8px 14px',
+                    color: '#c8d2e8',
+                    border: '1px solid #42506a',
+                    fontSize: 12,
+                    maxWidth: 220,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={accountEmail || 'Signed in'}
+                >
+                  {accountEmail || 'Signed in'}
+                </span>
+                <button className="btn-secondary" onClick={handleSignOut} style={{ borderRadius: 999, padding: '8px 14px', color: '#c8d2e8', borderColor: '#42506a' }}>
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="btn-secondary" onClick={() => { window.location.href = '/signin' }} style={{ borderRadius: 999, padding: '8px 14px', color: '#c8d2e8', borderColor: '#42506a' }}>
+                  Sign In
+                </button>
+                <button className="btn-primary" onClick={() => openAuth('signup')} style={{ borderRadius: 999, padding: '8px 16px', background: 'linear-gradient(90deg,#7f2dff,#b63cff)' }}>
+                  Get Started -- It's Free
+                </button>
+              </>
+            )}
           </div>
         </nav>
       </header>
 
-      {/* TRY-ON TAB */}
-      {tab === 'tryon' && (
-        <main style={{ flex: 1, display: 'flex', maxWidth: 1440, margin: '0 auto', width: '100%', height: 'calc(100vh - 72px)' }}>
-
-          {/* LEFT SIDEBAR */}
-          <aside style={{
-            width: 280, minWidth: 280,
-            borderRight: '1px solid rgba(218,193,190,0.3)',
-            display: 'flex', flexDirection: 'column', padding: '32px 24px', gap: 24,
-            overflowY: 'auto', background: '#fcf9f8',
-          }}>
+      {tab === 'home' && (
+        <main style={{ flex: 1, padding: 'clamp(24px, 5vw, 56px) clamp(20px, 4vw, 64px)' }}>
+          <section
+            className="aura-shadow"
+            style={{
+              maxWidth: 1320,
+              margin: '0 auto',
+              borderRadius: 24,
+              border: '1px solid rgba(75,96,130,0.35)',
+              background: 'linear-gradient(180deg, #111b2f 0%, #121f38 100%)',
+              padding: 'clamp(24px, 4vw, 48px)',
+              display: 'grid',
+              gridTemplateColumns: '1.2fr 1fr',
+              gap: 28,
+            }}
+          >
             <div>
-              <p style={{ fontFamily: '"Playfair Display", serif', fontSize: 20, fontWeight: 600, color: '#370003', lineHeight: 1.3 }}>
-                Dress Your<br />Imagination
+              <p style={{ fontSize: 12, letterSpacing: '0.14em', textTransform: 'uppercase', fontWeight: 700, color: '#9fc3ff' }}>
+                Virtual
               </p>
-              <p style={{ fontSize: 12, color: '#877270', marginTop: 6, lineHeight: 1.5 }}>
-                Upload two images and let our AI compose your editorial look.
+              <h1 style={{ marginTop: 10, fontFamily: '"Playfair Display", serif', fontSize: 'clamp(38px, 6vw, 64px)', lineHeight: 1.05, color: '#f5f7ff' }}>
+                Virtual Try On
+                <br />
+                Free
+              </h1>
+              <p style={{ marginTop: 14, maxWidth: 600, fontSize: 16, color: '#b3bfd9', lineHeight: 1.6 }}>
+                Create realistic virtual outfit previews with two uploads using a model image and outfit image.
               </p>
-            </div>
 
-            {/* Person upload */}
-            <div>
-              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#877270', marginBottom: 8 }}>
-                Your Portrait
-              </p>
-              <div
-                className={`upload-zone ${personPreview ? 'filled' : ''}`}
-                style={{ borderRadius: 16, overflow: 'hidden', minHeight: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
-                onClick={() => personRef.current?.click()}
-                onDrop={e => handleDrop(e, 'person')}
-                onDragOver={e => e.preventDefault()}
-              >
-                {personPreview ? (
-                  <>
-                    <img src={personPreview} alt="portrait" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block' }} />
-                    <div style={{ position: 'absolute', inset: 0, background: 'rgba(55,0,3,0)', transition: 'background 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                      onMouseEnter={e => (e.currentTarget.style.background = 'rgba(55,0,3,0.35)')}
-                      onMouseLeave={e => (e.currentTarget.style.background = 'rgba(55,0,3,0)')}>
-                      <span style={{ color: '#fff', fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', opacity: 0 }}
-                        onMouseEnter={e => (e.currentTarget.style.opacity = '1')}
-                        onMouseLeave={e => (e.currentTarget.style.opacity = '0')}>
-                        Change
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ textAlign: 'center', padding: 24 }}>
-                    <div style={{ fontSize: 28, marginBottom: 8, color: '#dac1be' }}>◎</div>
-                    <p style={{ fontSize: 12, color: '#877270' }}>Upload portrait</p>
-                    <p style={{ fontSize: 11, color: '#dac1be', marginTop: 2 }}>or drag & drop</p>
-                  </div>
-                )}
-              </div>
-              <input ref={personRef} type="file" accept="image/*" style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f, 'person') }} />
-            </div>
-
-            {/* Garment upload */}
-            <div>
-              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#877270', marginBottom: 8 }}>
-                Garment
-              </p>
-              <div
-                className={`upload-zone ${garmentPreview ? 'filled' : ''}`}
-                style={{ borderRadius: 16, overflow: 'hidden', minHeight: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
-                onClick={() => garmentRef.current?.click()}
-                onDrop={e => handleDrop(e, 'garment')}
-                onDragOver={e => e.preventDefault()}
-              >
-                {garmentPreview ? (
-                  <img src={garmentPreview} alt="garment" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block' }} />
-                ) : (
-                  <div style={{ textAlign: 'center', padding: 24 }}>
-                    <div style={{ fontSize: 28, marginBottom: 8, color: '#dac1be' }}>✦</div>
-                    <p style={{ fontSize: 12, color: '#877270' }}>Upload garment</p>
-                    <p style={{ fontSize: 11, color: '#dac1be', marginTop: 2 }}>or drag & drop</p>
-                  </div>
-                )}
-              </div>
-              <input ref={garmentRef} type="file" accept="image/*" style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f, 'garment') }} />
-            </div>
-
-            {/* Status */}
-            <div style={{ background: '#f6f3f2', borderRadius: 12, padding: '12px 14px' }}>
-              {[{ label: 'Portrait', ok: !!personFile }, { label: 'Garment', ok: !!garmentFile }].map(({ label, ok }) => (
-                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '3px 0' }}>
-                  <span style={{ color: '#877270' }}>{label}</span>
-                  <span style={{ color: ok ? '#554241' : '#dac1be', fontWeight: 700 }}>{ok ? '✓ Ready' : '— Upload'}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Quick try-on button */}
-            {personFile && garmentFile && (
-              <button className="btn-primary fade-up" style={{ borderRadius: 8, padding: '14px 24px', width: '100%' }}
-                disabled={isLoading}
-                onClick={() => { setPrompt('dress me in this garment'); setTimeout(sendMessage, 50) }}>
-                ✦ Generate Look
-              </button>
-            )}
-          </aside>
-
-          {/* CHAT PANEL */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-
-            {/* Chat header */}
-            <div style={{ padding: '16px 28px', borderBottom: '1px solid rgba(218,193,190,0.3)', display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{
-                width: 40, height: 40, borderRadius: '50%',
-                background: '#370003',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontFamily: '"Playfair Display", serif', fontSize: 16, color: '#fcf9f8', fontStyle: 'italic',
-              }}>A</div>
-              <div>
-                <p style={{ fontSize: 14, fontWeight: 600, color: '#1c1b1b' }}>Aura AI Stylist</p>
-                <p style={{ fontSize: 11, color: '#984541' }}>● Available</p>
-              </div>
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-                <span style={{ background: '#e1dfdc', color: '#636360', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '4px 12px', borderRadius: 9999 }}>
-                  Virtual Try-On
-                </span>
-                <span style={{ background: '#f0eded', color: '#ad8d54', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '4px 12px', borderRadius: 9999 }}>
-                  AI Agent
-                </span>
-              </div>
-            </div>
-
-            {/* Messages */}
-            <div ref={chatRef} style={{ flex: 1, overflowY: 'auto', padding: '28px', display: 'flex', flexDirection: 'column', gap: 20 }}>
-              {messages.map(msg => (
-                <div key={msg.id} className="fade-up" style={{ display: 'flex', flexDirection: 'column', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start', gap: 8 }}>
-
-                  {/* User thumbnails */}
-                  {msg.role === 'user' && (msg.personThumb || msg.garmentThumb) && (
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      {msg.personThumb && <img src={msg.personThumb} alt="portrait" style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', border: '1px solid rgba(218,193,190,0.4)' }} />}
-                      {msg.garmentThumb && <img src={msg.garmentThumb} alt="garment" style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', border: '1px solid rgba(218,193,190,0.4)' }} />}
-                    </div>
-                  )}
-
-                  {/* Bubble */}
-                  <div className={msg.role === 'user' ? 'bubble-user' : 'bubble-agent'} style={{ padding: '12px 16px', fontSize: 14, lineHeight: 1.6 }}>
-                    {msg.loading ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <span style={{ color: '#877270', fontSize: 13 }}>{msg.loadingText || 'Composing...'}</span>
-                        <div className="progress-line" style={{ borderRadius: 1 }} />
-                      </div>
-                    ) : msg.text}
-                  </div>
-
-                  {/* Agent: look title */}
-                  {msg.role === 'agent' && msg.lookTitle && !msg.loading && (
-                    <p style={{ fontFamily: '"Playfair Display", serif', fontSize: 13, fontStyle: 'italic', color: '#877270', paddingLeft: 4 }}>
-                      — {msg.lookTitle}
-                    </p>
-                  )}
-
-                  {/* Try-on result */}
-                  {msg.tryOnImage && (
-                    <div className="aura-shadow" style={{ borderRadius: 20, overflow: 'hidden', maxWidth: 360, border: '1px solid rgba(218,193,190,0.3)' }}>
-                      <img src={msg.tryOnImage} alt="Generated look" style={{ width: '100%', display: 'block' }} />
-                      <div style={{ padding: '12px 16px', background: '#fcf9f8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 11, color: '#984541', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>✦ Look Generated</span>
-                        <button className="btn-secondary" style={{ borderRadius: 6, padding: '6px 14px', fontSize: 11 }}
-                          onClick={() => download(msg.tryOnImage!, 'aura-look.jpg')}>
-                          Save Look
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Recommendations */}
-                  {msg.recommendations && msg.recommendations.length > 0 && !msg.loading && (
-                    <div style={{ maxWidth: '88%', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                      <p style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#877270', marginBottom: 2 }}>
-                        Editorial Notes
-                      </p>
-                      {msg.recommendations.map((tip, i) => (
-                        <div key={i} style={{
-                          background: '#f6f3f2', borderLeft: '2px solid #984541',
-                          borderRadius: '0 10px 10px 0',
-                          padding: '8px 12px', fontSize: 13, color: '#554241', lineHeight: 1.5,
-                        }}>
-                          {tip}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* Input */}
-            <div style={{ padding: '16px 28px', borderTop: '1px solid rgba(218,193,190,0.3)', background: '#fcf9f8' }}>
-              <div style={{
-                display: 'flex', gap: 12, alignItems: 'flex-end',
-                background: '#f6f3f2',
-                border: '1px solid rgba(218,193,190,0.4)',
-                borderRadius: 16, padding: '10px 14px',
-              }}>
-                <textarea
-                  ref={textareaRef}
-                  value={prompt}
-                  onChange={e => setPrompt(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() } }}
-                  placeholder="Dress me in this, or ask for styling advice..."
-                  rows={1}
-                  style={{
-                    flex: 1, background: 'transparent', border: 'none', outline: 'none',
-                    fontFamily: '"Hanken Grotesk", sans-serif', fontSize: 14, color: '#1c1b1b',
-                    lineHeight: 1.5, resize: 'none', maxHeight: 100, overflowY: 'auto',
-                  }}
-                />
-                <button className="btn-primary" onClick={sendMessage} disabled={isLoading}
-                  style={{ borderRadius: 10, padding: '8px 20px', fontSize: 12, flexShrink: 0 }}>
-                  {isLoading
-                    ? <svg className="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
-                    : 'Send'}
-                </button>
-              </div>
-              <p style={{ fontSize: 11, color: '#dac1be', textAlign: 'center', marginTop: 6 }}>
-                Enter to send · Shift + Enter for new line
-              </p>
-            </div>
-          </div>
-        </main>
-      )}
-
-      {/* FLUX GENERATE TAB */}
-      {tab === 'generate' && (
-        <main style={{ flex: 1, maxWidth: 900, margin: '0 auto', width: '100%', padding: 'clamp(32px, 5vw, 80px) clamp(20px, 4vw, 64px)' }}>
-          <div style={{ marginBottom: 48 }}>
-            <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#984541', marginBottom: 12 }}>
-              FLUX.1 — Schnell
-            </p>
-            <h1 style={{ fontFamily: '"Playfair Display", serif', fontSize: 'clamp(32px, 5vw, 48px)', fontWeight: 700, color: '#370003', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-              Generate Editorial<br />Fashion Imagery
-            </h1>
-            <p style={{ fontSize: 14, color: '#877270', marginTop: 12, maxWidth: 480, lineHeight: 1.6 }}>
-              Describe a fashion scene and FLUX.1 will render a high-resolution editorial image in seconds.
-            </p>
-          </div>
-
-          <div style={{ background: '#f6f3f2', borderRadius: 20, padding: 32, marginBottom: 24, border: '1px solid rgba(218,193,190,0.3)' }}>
-            <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#877270', marginBottom: 12 }}>
-              Your Prompt
-            </p>
-            <textarea
-              value={fluxPrompt}
-              onChange={e => setFluxPrompt(e.target.value)}
-              placeholder="A model in a structured burgundy overcoat against a cream architectural backdrop, soft studio lighting, editorial fashion photography..."
-              rows={4}
-              className="aura-input"
-              style={{ background: 'transparent', borderBottom: '1px solid #dac1be', resize: 'none', lineHeight: 1.6 }}
-              onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) handleFluxGenerate() }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
-              <span style={{ fontSize: 11, color: '#dac1be' }}>⌘ + Enter to generate</span>
-              <button className="btn-primary" onClick={handleFluxGenerate} disabled={fluxLoading || !fluxPrompt.trim()}
-                style={{ borderRadius: 8, padding: '12px 28px' }}>
-                {fluxLoading ? 'Rendering...' : '✦ Generate'}
-              </button>
-            </div>
-          </div>
-
-          {fluxError && (
-            <div style={{ background: '#ffdad6', border: '1px solid #ba1a1a', borderRadius: 12, padding: '12px 16px', color: '#93000a', fontSize: 13, marginBottom: 16 }}>
-              {fluxError}
-            </div>
-          )}
-
-          {fluxLoading && (
-            <div style={{ textAlign: 'center', padding: '48px 0' }}>
-              <p style={{ fontFamily: '"Playfair Display", serif', fontSize: 18, color: '#370003', fontStyle: 'italic', marginBottom: 16 }}>
-                Rendering your editorial vision...
-              </p>
-              <div className="progress-line" style={{ maxWidth: 240, margin: '0 auto', borderRadius: 1 }} />
-            </div>
-          )}
-
-          {fluxResult && !fluxLoading && (
-            <div className="fade-up aura-shadow" style={{ borderRadius: 24, overflow: 'hidden', border: '1px solid rgba(218,193,190,0.3)' }}>
-              <img src={fluxResult} alt="Generated fashion" style={{ width: '100%', display: 'block' }} />
-              <div style={{ padding: '16px 24px', background: '#fcf9f8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#984541' }}>✦ Look Generated — FLUX.1</p>
-                  <p style={{ fontSize: 12, color: '#877270', marginTop: 2 }}>{fluxPrompt.slice(0, 60)}...</p>
-                </div>
-                <button className="btn-secondary" style={{ borderRadius: 8, padding: '8px 20px' }}
-                  onClick={() => download(fluxResult, 'aura-flux.jpg')}>
-                  Save Image
+              <div style={{ marginTop: 24, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <button className="btn-primary" style={{ borderRadius: 10, padding: '14px 24px', background: 'linear-gradient(90deg,#ff8a3d,#f04891)' }} onClick={() => setTab('tryon')}>
+                  Try Virtual Try On For Free {'>>'}
                 </button>
               </div>
             </div>
-          )}
 
-          {/* Prompt examples */}
-          {!fluxResult && !fluxLoading && (
-            <div style={{ marginTop: 40 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#877270', marginBottom: 16 }}>
-                Editorial Prompts
+            <div className="glass-panel" style={{ borderRadius: 18, padding: 18, border: '1px solid rgba(194, 78, 255, 0.25)', background: 'rgba(18, 18, 26, 0.95)' }}>
+              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#c8d2e8', marginBottom: 10 }}>
+                Step 1: Upload Your Model
               </p>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
-                {[
-                  'A model in a structured burgundy overcoat against a cream architectural backdrop, editorial fashion photography',
-                  'Minimalist fashion still life, silk garment draped over a marble surface, soft natural light, luxury editorial',
-                  'A fashion portrait in warm golden hour light, avant-garde layered outfit, film photography aesthetic',
-                ].map((ex, i) => (
-                  <div key={i} onClick={() => setFluxPrompt(ex)} style={{
-                    background: '#f6f3f2', borderRadius: 14,
-                    border: '1px solid rgba(218,193,190,0.3)',
-                    padding: '14px 16px', fontSize: 12, color: '#554241',
-                    cursor: 'pointer', lineHeight: 1.5, transition: 'border-color 0.2s',
-                  }}
-                    onMouseEnter={e => (e.currentTarget.style.borderColor = '#984541')}
-                    onMouseLeave={e => (e.currentTarget.style.borderColor = 'rgba(218,193,190,0.3)')}>
-                    {ex}
-                  </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div
+                  className={`upload-zone ${personPreview ? 'filled' : ''}`}
+                  style={{ borderRadius: 14, minHeight: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+                  onClick={() => personRef.current?.click()}
+                  onDrop={(e) => handleDrop(e, 'person')}
+                  onDragOver={(e) => e.preventDefault()}
+                >
+                  {personPreview ? (
+                    <img src={personPreview} alt="Portrait preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ color: '#aab0c5', fontSize: 12 }}>Upload portrait</span>
+                  )}
+                </div>
+
+                <div
+                  className={`upload-zone ${garmentPreview ? 'filled' : ''}`}
+                  style={{ borderRadius: 14, minHeight: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+                  onClick={() => garmentRef.current?.click()}
+                  onDrop={(e) => handleDrop(e, 'garment')}
+                  onDragOver={(e) => e.preventDefault()}
+                >
+                  {garmentPreview ? (
+                    <img src={garmentPreview} alt="Garment preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ color: '#aab0c5', fontSize: 12 }}>Upload garment</span>
+                  )}
+                </div>
+              </div>
+
+              <input ref={personRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUpload(f, 'person') }} />
+              <input ref={garmentRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUpload(f, 'garment') }} />
+
+              <button
+                className="btn-primary"
+                disabled={!canTryOn || tryOnLoading}
+                onClick={runTryOn}
+                style={{ marginTop: 14, borderRadius: 10, width: '100%', padding: '12px 16px' }}
+              >
+                {tryOnLoading ? 'Generating...' : 'Generate Look'}
+              </button>
+            </div>
+          </section>
+
+          <section
+            className="glass-panel aura-shadow"
+            style={{
+              maxWidth: 1320,
+              margin: '22px auto 0',
+              borderRadius: 18,
+              border: '1px solid rgba(194, 78, 255, 0.2)',
+              background: 'rgba(14, 14, 22, 0.92)',
+              padding: 18,
+            }}
+          >
+            <p style={{ fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase', fontWeight: 700, color: '#c8d2e8', marginBottom: 12 }}>
+              Discover Future of Fashion with Aura Editorial Virtual Try On
+            </p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+              {SAMPLE_GALLERY.map((item, idx) => (
+                <div key={`${item.src}-${idx}`} style={{ border: '1px solid rgba(194, 78, 255, 0.2)', borderRadius: 14, overflow: 'hidden', background: '#11121a' }}>
+                  <img src={item.src} alt={item.title} style={{ width: '100%', height: 320, objectFit: 'cover', display: 'block' }} />
+                  <p style={{ padding: '10px 12px', color: '#c8d2e8', fontSize: 12, fontWeight: 600 }}>{item.title}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section style={{ maxWidth: 1320, margin: '28px auto 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <div className="glass-panel" style={{ borderRadius: 18, padding: 22, border: '1px solid rgba(194, 78, 255, 0.2)' }}>
+              <p style={{ fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, color: '#b8bfd5', marginBottom: 12 }}>
+                How It Works
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {HOW_IT_WORKS.map((step, idx) => (
+                  <button
+                    key={step.title}
+                    onClick={() => setActiveStep(idx)}
+                    style={{
+                      textAlign: 'left',
+                      borderRadius: 12,
+                      border: idx === activeStep ? '1px solid rgba(220, 77, 255, 0.45)' : '1px solid rgba(138, 149, 185, 0.26)',
+                      background: idx === activeStep ? 'rgba(220, 77, 255, 0.12)' : 'rgba(16, 18, 28, 0.75)',
+                      padding: '12px 14px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <p style={{ fontSize: 13, fontWeight: 700, color: '#f0f3ff' }}>{idx + 1}. {step.title}</p>
+                    <p style={{ marginTop: 4, fontSize: 13, color: '#adb6cf', lineHeight: 1.5 }}>{step.desc}</p>
+                  </button>
                 ))}
               </div>
             </div>
-          )}
+
+            <div className="glass-panel" style={{ borderRadius: 18, padding: 22, border: '1px solid rgba(194, 78, 255, 0.2)' }}>
+              <p style={{ fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, color: '#b8bfd5', marginBottom: 12 }}>
+                FAQ
+              </p>
+
+              {FAQS.map((item, idx) => {
+                const open = openFaq === idx
+                return (
+                  <div key={item.q} style={{ borderBottom: '1px solid rgba(138, 149, 185, 0.25)', padding: '10px 0' }}>
+                    <button
+                      onClick={() => setOpenFaq(open ? null : idx)}
+                      style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+                    >
+                      <span style={{ fontSize: 14, color: '#f0f3ff', fontWeight: 700, textAlign: 'left' }}>{item.q}</span>
+                      <span style={{ color: '#ea62ff', fontWeight: 700 }}>{open ? '-' : '+'}</span>
+                    </button>
+                    {open && <p style={{ marginTop: 8, fontSize: 13, color: '#adb6cf', lineHeight: 1.6 }}>{item.a}</p>}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
         </main>
       )}
 
-      {/* FOOTER */}
-      <footer style={{ borderTop: '1px solid rgba(218,193,190,0.3)', padding: '24px clamp(20px, 4vw, 64px)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontFamily: '"Playfair Display", serif', fontSize: 16, fontWeight: 600, color: '#370003', fontStyle: 'italic' }}>Aura Editorial</span>
-        <span style={{ fontSize: 11, color: '#dac1be', letterSpacing: '0.05em' }}>Powered by FLUX.1 & Kolors × HuggingFace</span>
+      {tab === 'tryon' && (
+        <main style={{ flex: 1, padding: 'clamp(24px, 5vw, 56px) clamp(20px, 4vw, 64px)' }}>
+          <section style={{ maxWidth: 1100, margin: '0 auto', display: 'grid', gridTemplateColumns: '320px 1fr', gap: 20 }}>
+            <aside className="glass-panel" style={{ borderRadius: 18, padding: 18, border: '1px solid rgba(194, 78, 255, 0.2)' }}>
+              <h2 style={{ fontFamily: '"Playfair Display", serif', color: '#f4f6ff', fontSize: 28 }}>Try-On Studio</h2>
+              <p style={{ marginTop: 8, color: '#adb6cf', fontSize: 13 }}>No prompt needed. Upload both images and generate.</p>
+
+              <div style={{ marginTop: 14, display: 'grid', gap: 10 }}>
+                <div
+                  className={`upload-zone ${personPreview ? 'filled' : ''}`}
+                  style={{ borderRadius: 14, minHeight: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+                  onClick={() => personRef.current?.click()}
+                  onDrop={(e) => handleDrop(e, 'person')}
+                  onDragOver={(e) => e.preventDefault()}
+                >
+                  {personPreview ? (
+                    <img src={personPreview} alt="Portrait preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ color: '#aab0c5', fontSize: 12 }}>Upload portrait</span>
+                  )}
+                </div>
+
+                <div
+                  className={`upload-zone ${garmentPreview ? 'filled' : ''}`}
+                  style={{ borderRadius: 14, minHeight: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+                  onClick={() => garmentRef.current?.click()}
+                  onDrop={(e) => handleDrop(e, 'garment')}
+                  onDragOver={(e) => e.preventDefault()}
+                >
+                  {garmentPreview ? (
+                    <img src={garmentPreview} alt="Garment preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ color: '#aab0c5', fontSize: 12 }}>Upload garment</span>
+                  )}
+                </div>
+              </div>
+
+              <button className="btn-primary" disabled={!canTryOn || tryOnLoading} onClick={runTryOn} style={{ marginTop: 12, width: '100%', borderRadius: 10, padding: '12px 18px' }}>
+                {tryOnLoading ? 'Generating...' : 'Generate Look'}
+              </button>
+
+              {tryOnError && (
+                <p style={{ marginTop: 10, fontSize: 12, color: '#9b1c1c' }}>{tryOnError}</p>
+              )}
+            </aside>
+
+            <section className="glass-panel" style={{ borderRadius: 18, padding: 18, border: '1px solid rgba(218,193,190,0.35)' }}>
+              <p style={{ fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, color: '#b8bfd5' }}>
+                Generated Result
+              </p>
+
+              <div
+                style={{
+                  marginTop: 10,
+                  minHeight: 420,
+                  borderRadius: 14,
+                  border: '1px solid rgba(138, 149, 185, 0.25)',
+                  background: '#0f1018',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                }}
+              >
+                {tryOnImage ? (
+                  <img src={tryOnImage} alt="Try-on result" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                ) : (
+                  <p style={{ color: '#aab0c5', fontSize: 14 }}>
+                    Upload both images and click Generate Look.
+                  </p>
+                )}
+              </div>
+
+              {tryOnNote && <p style={{ marginTop: 10, fontSize: 12, color: '#adb6cf' }}>{tryOnNote}</p>}
+
+              {tryOnImage && (
+                <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button className="btn-secondary" style={{ borderRadius: 8, padding: '8px 16px' }} onClick={() => download(tryOnImage, 'aura-tryon.jpg')}>
+                    Save Image
+                  </button>
+                </div>
+              )}
+            </section>
+          </section>
+        </main>
+      )}
+
+      {authOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 8, 20, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+            padding: 16,
+          }}
+          onClick={() => setAuthOpen(false)}
+        >
+          <form
+            onSubmit={handleAuthSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel aura-shadow"
+            style={{
+              width: 'min(420px, 100%)',
+              borderRadius: 16,
+              padding: 20,
+              background: '#11121a',
+              border: '1px solid rgba(194, 78, 255, 0.25)',
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <h3 style={{ fontFamily: '"Playfair Display", serif', color: '#f4f6ff', fontSize: 30 }}>
+              {authMode === 'signin' ? 'Sign In' : 'Sign Up'}
+            </h3>
+            <p style={{ fontSize: 13, color: '#adb6cf' }}>
+              {authMode === 'signin' ? 'Access your styling workspace.' : 'Create your free styling account.'}
+            </p>
+            <input
+              className="aura-input"
+              type="email"
+              placeholder="Email"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+            />
+            <input
+              className="aura-input"
+              type="password"
+              placeholder="Password"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+            />
+            {authNotice && <p style={{ fontSize: 12, color: '#f09cff' }}>{authNotice}</p>}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 6 }}>
+              <button type="button" className="btn-secondary" onClick={() => setAuthOpen(false)} style={{ borderRadius: 8, padding: '8px 16px' }}>
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary" style={{ borderRadius: 8, padding: '8px 16px' }}>
+                {authMode === 'signin' ? 'Sign In' : 'Create Account'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <footer style={{ borderTop: '1px solid rgba(194, 78, 255, 0.2)', padding: '20px clamp(20px, 4vw, 64px)', textAlign: 'center', color: '#98a1bc', fontSize: 12 }}>
+        Aura Editorial - Interactive AI Fashion Landing
       </footer>
     </div>
   )

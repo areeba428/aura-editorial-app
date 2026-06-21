@@ -6,7 +6,7 @@ export async function POST(req: NextRequest) {
     const { prompt, hasPersonImage, hasGarmentImage, tryOnResult } = body
 
     const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY
-    const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'meta/llama-3.1-70b-instruct'
+    const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct'
     if (!NVIDIA_API_KEY) return NextResponse.json({ error: 'NVIDIA_API_KEY not configured' }, { status: 500 })
 
     const system = `You are an elite AI fashion stylist for Aura Editorial, a luxury digital fashion house. Your tone is sophisticated, warm, and editorial — like a personal stylist at a high-end boutique.
@@ -60,7 +60,22 @@ Rules:
     const raw = data.choices?.[0]?.message?.content || '{}'
     try {
       const clean = raw.replace(/```json|```/g, '').trim()
-      return NextResponse.json(JSON.parse(clean))
+      const parsed = JSON.parse(clean)
+      const fallbackRecommendations = [
+        'Pair with minimal accessories for an editorial look',
+        'Consider texture contrast for depth',
+        'Confidence is the finest accessory',
+      ]
+
+      return NextResponse.json({
+        shouldTryOn: Boolean(parsed.shouldTryOn),
+        message: parsed.message || 'How can I assist with your look today?',
+        recommendations: Array.isArray(parsed.recommendations) && parsed.recommendations.length >= 3
+          ? parsed.recommendations.slice(0, 3)
+          : fallbackRecommendations,
+        intent: parsed.intent || 'chat',
+        lookTitle: parsed.lookTitle || 'The Refined Edit',
+      })
     } catch {
       return NextResponse.json({
         shouldTryOn: false,

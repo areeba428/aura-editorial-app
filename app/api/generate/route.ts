@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { InferenceClient } from '@huggingface/inference'
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,29 +9,15 @@ export async function POST(req: NextRequest) {
     const HF_TOKEN = process.env.HF_TOKEN
     if (!HF_TOKEN) return NextResponse.json({ error: 'HF_TOKEN not configured' }, { status: 500 })
 
-    const res = await fetch(
-      'https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${HF_TOKEN}`,
-          'Content-Type': 'application/json',
-          'x-wait-for-model': 'true',
-        },
-        body: JSON.stringify({
-          inputs: prompt,
-          parameters: { num_inference_steps: 4, width: 1024, height: 1024 },
-        }),
-      }
-    )
+    const client = new InferenceClient(HF_TOKEN)
+    const image = await client.textToImage({
+      provider: 'replicate',
+      model: 'black-forest-labs/FLUX.1-schnell',
+      inputs: prompt,
+      parameters: { num_inference_steps: 4, width: 1024, height: 1024 },
+    }, { outputType: 'blob' })
 
-    if (!res.ok) {
-      const err = await res.text()
-      if (res.status === 503) return NextResponse.json({ error: 'Model loading — retry in 20 seconds' }, { status: 503 })
-      return NextResponse.json({ error: `Generation failed: ${err}` }, { status: res.status })
-    }
-
-    const buf = await res.arrayBuffer()
+    const buf = await image.arrayBuffer()
     const b64 = Buffer.from(buf).toString('base64')
     return NextResponse.json({ imageUrl: `data:image/jpeg;base64,${b64}` })
   } catch (err) {

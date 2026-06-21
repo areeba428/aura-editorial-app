@@ -43,3 +43,8 @@ build/
 # OS/editor
 .DS_Store
 .vscode-test
+.env
+.env.local
+.env*.local
+node_modules/
+.next/

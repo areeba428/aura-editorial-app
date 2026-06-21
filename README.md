@@ -19,8 +19,9 @@ npm run dev
 
 ## API Keys needed
 ```
-ANTHROPIC_API_KEY=sk-ant-...   # console.anthropic.com
-HF_TOKEN=hf_...                # huggingface.co/settings/tokens
+ANTHROPIC_API_KEY=sk-ant-...   # console.anthropic.com (AI stylist)
+HF_TOKEN=hf_...                # huggingface.co/settings/tokens (FLUX generate)
+FAL_KEY=...                    # fal.ai/dashboard/keys (Kolors virtual try-on)
 ```
 
 ## Deploy to Vercel
